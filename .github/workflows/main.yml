@@ -1,0 +1,46 @@
+name: Build PhonePad (PS5)
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: [self-hosted, ps5-sdk]
+
+    env:
+      PS5_PAYLOAD_SDK: ${{ vars.PS5_PAYLOAD_SDK }}
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Verify PS5 SDK
+        shell: bash
+        run: |
+          if [ -z "$PS5_PAYLOAD_SDK" ]; then
+            echo "::error::Set the PS5_PAYLOAD_SDK repository variable."
+            exit 1
+          fi
+
+          if [ ! -f "$PS5_PAYLOAD_SDK/toolchain/prospero.mk" ]; then
+            echo "::error::PS5 Payload SDK toolchain not found."
+            exit 1
+          fi
+
+          command -v make
+          command -v clang || command -v gcc
+
+      - name: Build PhonePad
+        working-directory: phonepad
+        run: make
+
+      - name: Upload PS5 build
+        uses: actions/upload-artifact@v4
+        with:
+          name: phonepad-ps5-build
+          path: phonepad/phonepad.elf
+          if-no-files-found: error
