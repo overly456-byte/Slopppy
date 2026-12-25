@@ -1,0 +1,70 @@
+name: Build PhonePad v6
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    env:
+      PS5_PAYLOAD_SDK: /opt/ps5-payload-sdk
+      LLVM_CONFIG: /usr/bin/llvm-config-18
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-18 lld-18 llvm-18 make wget unzip
+
+      - name: Install PS5 Payload SDK
+        run: |
+          wget -q https://github.com/ps5-payload-dev/sdk/releases/latest/download/ps5-payload-sdk.zip
+          sudo unzip -q ps5-payload-sdk.zip -d /opt
+          test -f "$PS5_PAYLOAD_SDK/toolchain/prospero.mk"
+
+      - name: Build
+        run: |
+          # the uploaded zip wins over any loose files in the repo
+          ZIP=$(find . -name 'phonepad*.zip' | head -n1)
+          ROOT=.
+          if [ -n "$ZIP" ]; then
+            unzip -oq "$ZIP" -d "$RUNNER_TEMP/src"
+            ROOT="$RUNNER_TEMP/src"
+            echo "Building from $ZIP"
+          fi
+          SRC=$(find "$ROOT" -name phone.c -not -path '*/.git/*' | head -n1)
+          if [ -z "$SRC" ]; then
+            echo "::error::Source code (phone.c) not found. Upload the zip. Files found:"
+            find . -type f -not -path './.git/*'
+            exit 1
+          fi
+          cd "$(dirname "$SRC")/.."
+          if ! grep -q 'tabPad' src/phone.c; then
+            echo "::error::This is the old source. Upload the newest zip."
+            exit 1
+          fi
+          # write the Makefile (printf keeps the required tab)
+          printf '%s\n' \
+            'include $(PS5_PAYLOAD_SDK)/toolchain/prospero.mk' \
+            '' \
+            'SRCS := src/phone.c src/ps5_vpad.c src/ps5_power.c src/netinfo.c src/log.c src/util.c' \
+            '' \
+            'phonepad.elf: $(SRCS)' > Makefile
+          printf '\t%s\n' '$(CC) -std=c11 -Wall -Wextra -O2 -Isrc $(LDFLAGS) -o $@ $(SRCS) -lScePad -lSceUserService -lSceSystemService -ldl' >> Makefile
+          cat Makefile
+          make
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          cp phonepad.elf "$GITHUB_WORKSPACE/out/"
+          file "$GITHUB_WORKSPACE/out/phonepad.elf"
+
+      - name: Upload ELF
+        uses: actions/upload-artifact@v4
+        with:
+          name: phonepad-elf
+          path: out/phonepad.elf
+          if-no-files-found: error
